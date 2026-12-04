@@ -5,6 +5,7 @@
 /**=================================================================================**/
 /**==================================[ Libraries ]==================================**/
 #Include clipboard-history.ahk
+#Include window-preview.ahk
 
 
 /**=================================================================================**/
@@ -2117,9 +2118,9 @@ GetTemplateForDemoReviews() {
     }
 }
 
-; ============================================================
-; SteamAPI
-; ============================================================
+
+/**=================================================================================**/
+/**=================================[ Steam API ]===================================**/
 class SteamAPI {
 
     ; Returns an array of {AppId, Name, ImgSrc} for a search term.
@@ -2521,5 +2522,87 @@ class SteamGamePicker {
                 if (input) input.focus();
             };
         )"
+    }
+}
+
+
+/**=================================================================================**/
+/**===============================[ Preview Window ]================================**/
+/**
+ * Opens a small always-on-top GUI containing a live preview of a window.
+ * The height of the GUI is determined by the window being previewed, so the GUI is always the exact proportions of that window.
+ *
+ * @param {Integer|Object|String} window the window to preview. Accepts anything the built-in Win functions do (WinTitle, hwnd, object with an Hwnd property). Default: the active window
+ * @param {Integer} x          x position of the GUI. Default: centered horizontally
+ * @param {Integer} y          y position of the GUI. Default: centered vertically
+ * @param {Integer} width      width of the GUI (DPI scaled, like any other GUI)
+ * @returns {Gui} the GUI. Call its Destroy() method to close it. Pressing Escape while it's focused also closes it
+ * @throws {TargetError} if the window doesn't exist
+ */
+PreviewWindow(window := 'A', x?, y?, width := 600) {
+    static previewGui := '',
+           previewHwnd := 0
+
+    ; calling the function again while a preview is open closes it
+    if previewHwnd && WinExist(previewHwnd) {
+        previewGui.Destroy()
+        previewHwnd := 0
+        return
+    }
+
+    sourceHwnd := WinExist(window)
+    if !sourceHwnd {
+        throw TargetError('Target window not found.', -1)
+    }
+
+    if WinGetMinMax(sourceHwnd) = -1 {
+        throw Error('Minimized windows cannot be previewed.', -1)
+    }
+
+    WinGetPos(,, &winW, &winH, sourceHwnd)
+    if winW <= 0 || winH <= 0 {
+        throw Error('Target window has no size to preview.', -1)
+    }
+
+    height := Round(width * winH / winW)
+
+    options := 'w' width ' h' height
+    if IsSet(x) {
+        options .= ' x' x
+    }
+    if IsSet(y) {
+        options .= ' y' y
+    }
+
+    previewGui := Gui('+AlwaysOnTop -SysMenu +ToolWindow -Caption -Border')
+    previewGui.BackColor := '1E1E1E'
+    previewGui.OnEvent('Escape', (thisGui) => thisGui.Destroy())
+    FrameShadow(previewGui.Hwnd)
+    previewGui.Show(options)
+    previewHwnd := previewGui.Hwnd
+
+    ; stored on the GUI because the thumbnail is removed as soon as the WindowPreview object is released
+    previewGui.preview := WindowPreview(previewGui)
+
+    status := previewGui.preview.Show(sourceHwnd)
+    if status != 'ok' {
+        previewGui.Destroy()
+        previewHwnd := 0
+        throw Error('Unable to preview the window (' status ').', -1)
+    }
+
+    return previewGui
+
+    FrameShadow(hwnd) {
+        DllCall('dwmapi.dll\DwmIsCompositionEnabled', 'Int*', &dwmEnabled:=0)
+
+        if !dwmEnabled {
+            DllCall('user32.dll\SetClassLongPtr', 'Ptr', hwnd, 'Int', -26, 'Ptr', DllCall('user32.dll\GetClassLongPtr', 'Ptr', hwnd, 'Int', -26) | 0x20000)
+            return
+        }
+
+        NumPut('Int', 1, 'Int', 1, 'Int', 1, 'Int', 1, margins := Buffer(16, 0))
+        DllCall('dwmapi.dll\DwmSetWindowAttribute', 'Ptr', hwnd, 'Int', 33, 'Int*', 2, 'Int', 4)
+        DllCall('dwmapi.dll\DwmExtendFrameIntoClientArea', 'Ptr', hwnd, 'Ptr', margins)
     }
 }
