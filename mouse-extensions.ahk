@@ -511,7 +511,13 @@ class __Jump {
     }
 
     static __New() {
-        Preview := Gui('+AlwaysOnTop +ToolWindow -SysMenu -Caption +E0x80000 +E0x02000000')
+        Preview := Gui('+AlwaysOnTop +ToolWindow -SysMenu -Caption +E0x02000000')
+        Preview.OnMessage(0x0020, (goo, wParam, lParam, msg) {
+            if (lParam & 0xFFFF) = 1 {  ; HTCLIENT
+                DllCall('SetCursor', 'Ptr', DllCall('LoadCursor', 'Ptr', 0, 'Ptr', 32512, 'Ptr')) ; IDC_ARROW
+                return true
+            }
+        })
         Preview.MarginX := Preview.MarginY := 0
         this.image := Preview.AddPicture()
         Preview.Show('NoActivate Hide')
