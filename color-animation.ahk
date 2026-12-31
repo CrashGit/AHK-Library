@@ -1,63 +1,58 @@
-;   ColorAnim: animates the colors of a row of items, like the letters of a title.
+;   ColorAnim: animates the colors of a line of text, and of a line drawn under it.
 ;
-; Needs AutoHotkey v2.0, or v2.1 (tested on alpha.41) to import it as a module:
-;     #Import "path\to\ColorAnim.ahk" {ColorAnim, Palette}      ; add Color if wanted
+; Needs AutoHotkey v2.1 (tested on alpha.41). To import it as a module:
+;     #Import "path\to\color-animation.ahk" {ColorAnim, Palette, TextCanvas}      ; add Color if wanted
 ;
 ; QUICK START
-; There are two separate ways to use ColorAnim. Pick one; see ITEMS for more on each.
-;
-; APPROACH 1: let a TextCanvas draw the text (no flicker, no array to build)
 ;   my_gui := Gui()
-;   my_gui.BackColor := '1E1E1E'
-;   canvas := TextCanvas(my_gui, 'Hello', 'w300 r1', '1E1E1E', 'FFFFFF')
+;   label := my_gui.AddText('w300 Center', 'Hello')
 ;   my_gui.Show()
-;   anim := ColorAnim(ColorAnim.Sweep, canvas.letters)
+;   anim := ColorAnim(ColorAnim.Sweep, label)
 ;   anim.start()
-;   anim.stop()                             ; stops, and gives every letter its own color back
+;   anim.stop()                             ; stops, and gives the text its own color back
 ;
-; APPROACH 2: color your own Gui controls
-;   my_gui := Gui()
-;   letters := [my_gui.AddText(, 'A'), my_gui.AddText('x+0', 'B'), my_gui.AddText('x+0', 'C')]
-;   my_gui.Show()
-;   anim := ColorAnim(ColorAnim.Sweep, letters)
-;   anim.start()
-;   anim.stop()                             ; stops, and gives every control its own color back
+; WHAT TO ANIMATE ============================================================
+;   a Text control      its letters, or its pixel rows if the effect has vertical: true
+;   a TextCanvas        the same; make one yourself for set_text() or a line
+;   an array            a line from add_line(), canvas.letters, canvas.rows or your own items
 ;
-; To import TextCanvas as a module, add it to the names: {ColorAnim, Palette, TextCanvas}
+; TEXTCANVAS =================================================================
+;   Takes over the drawing of a Text control, painting into memory first so it doesn't flicker.
+;   The text, font, colors, alignment (left, Center, Right, +0x200) and size all come from the
+;   control. One line of text only.
 ;
-; ITEMS ======================================================================
-; The "items" are the things being colored, given to ColorAnim as an ARRAY. There are two kinds.
+;   canvas := TextCanvas(ctrl, {background: ''})
+;       background  hex; only needed to override what is read from the control. A control with
+;                   BackgroundTrans is filled with the Gui's color, so it can't sit on a picture
+;   TextCanvas.for_control(ctrl)    the canvas already made for this control, or a new one
 ;
-; 1. A TextCanvas: one control that draws a whole line, without flicker (needs v2.1):
-;     canvas := TextCanvas(my_gui, 'Hello', 'w300 r1', '1E1E1E', 'FFFFFF')
-;     anim := ColorAnim(ColorAnim.Sweep, canvas.letters)
-;     anim.start()
-;   TextCanvas(gui, text, position, background, text_color)
-;       position     AddText options, such as 'x0 y0 w300 r1'
-;       colors       hex, not names
-;   It draws one centered line in the Gui's current font. Spaces are not items.
-;   canvas.set_text(text, text_color)   new text; while animating, follow with anim.refresh()
-;   canvas.ctrl                         the Text control, e.g. to hide it
+;   canvas.set_text(text, text_color?)  use this, not ctrl.Text. Running animations pick up the
+;                                       new text by themselves
+;   canvas.add_line(opts)               draws a line and returns its items, left to right.
+;                                       Calling it again replaces the line
+;       thickness (2)       pixels at 100% scaling
+;       edge      ('bottom')  or 'top'
+;       span      ('control') the control's width, or 'text' for the text's
+;       color     (the text color)  its unlit color
+;       segments  (30)        how finely an effect can travel along it
+;   canvas.remove_line()
+;   canvas.letters, canvas.rows, canvas.columns (3 px strips of the text), canvas.line,
+;   canvas.ctrl
 ;
-; 2. Gui controls, one Text control per letter, word or label:
-;     letters := []
-;     for char in StrSplit('Hello')
-;         letters.Push(my_gui.AddText(, char))
-;     ColorAnim(ColorAnim.Sweep, letters).start()
-; Good for separate labels. Each control repaints on its own, so fast effects can flicker,
-; especially with BackgroundTrans letters on top of another control.
-; Text controls are the intended target. Edit controls work too (the whole text changes color).
-; Buttons, checkboxes and radio buttons usually ignore text color while Windows visual styles
-; are on, so they won't change.
+;   Animate the letters or the rows, not both at once. A line can have its own ColorAnim. Give
+;   the control an h a few pixels taller than the text so a line doesn't touch it. For a line
+;   alone, use a Text control with no text.
 ;
-; A letter or control that isn't lit has the color you gave it.
+; ITEMS
+;   An item is anything with a `color` property (its own, unlit color) and a set_color(tint)
+;   method, so you can write your own to color something else.
 ;
 ; REFERENCE ==================================================================
 ;   In the signatures below, `name = value` shows an option's default. To set one, write it as an
 ;   object property: {name: value}. Every option is optional.
 ;
 ; PLAYER
-;   ColorAnim(effect, controls)
+;   ColorAnim(effect, items)
 ;
 ;   effect           what to animate:
 ;                    ColorAnim.Sweep                   the class, for its defaults
@@ -65,17 +60,18 @@
 ;                    your own function                 see WRITING YOUR OWN EFFECT
 ;                    Nothing is drawn until start() or show(). Each player works on its own
 ;                    copy, so one effect can be stored as a setting and given to several
-;   controls         the array of items to color (see ITEMS)
+;   items            a Text control, a TextCanvas or an array (see WHAT TO ANIMATE)
 ;
 ;   Both are also properties. Changes apply on the next start(), or the first show() after stop().
 ;
 ;   Methods
-;   start()          begin, or restart, animating every control
+;   start()          begin, or restart, animating every item
 ;   show(fraction)   draw the frame that far through a loop (0 to 1), with no timer. For progress
-;                    displays. Sweep, Converge and Breathing only. At 1 the loop is over, so all is unlit
-;   refresh()        reread the controls array and redraw, keeping the current frame
-;   stop(color?)     stop, cancelling any wait. Controls get back the color they had.
+;                    displays. Sweep and Breathing only. At 1 the loop is over, so all is unlit
+;   refresh()        reread the items and redraw, keeping the current frame
+;   stop(color?)     stop, cancelling any wait. Items get back their own color.
 ;                    With a color, paints every item that color instead
+;   canvas           the TextCanvas in use, or '' if `items` is an array
 ;   is_running       true while the timer is animating
 ;   get_interval()   the ms per frame in use
 ;
@@ -92,7 +88,6 @@
 ;
 ; EFFECTS: what each one looks like
 ;   Sweep             a band of color travels along the row
-;   Converge          two bands travel between the ends and the middle
 ;   Cycle             colors flow along the row in hard steps
 ;   Fade              every item blends smoothly through the colors
 ;   Breathing         all items fade up to a color and back down, then on to the next color
@@ -103,7 +98,28 @@
 ; EFFECT OPTIONS
 ;   A frame is one redraw, and interval is the ms between frames. colors is an array; a single
 ;   color (colors: 'ff0000') is fine too.
-;   The unlit color is always each control's own text color.
+;   The unlit color is always each item's own color.
+;
+;   band_size is the number of items lit in Sweep. In Cycle, Fade and Ripple it is how many colors
+;   or waves you see across the row, whatever its length. With mirror, that is per half.
+;   Times in ms are close, not exact: Windows timers run in steps of about 16 ms.
+;
+;   Every effect also has these two:
+;       mirror      (default: false)
+;                   When true, the effect runs from both ends at once. direction 'forward' goes
+;                   from the ends to the middle, 'reverse' from the middle out, and 'alternate'
+;                   goes in and then out
+;       vertical    (default: false)
+;                   When true, colors move down through the letters instead of across them, or up
+;                   with direction 'reverse'. Sweep's band_size then counts rows of pixels
+;
+;   Sweep, Cycle, Fade and Ripple also have:
+;       smooth      (default: false)
+;                   When true, motion across the text is smoother. Uses more CPU. Does nothing
+;                   when vertical is true, or for a Fade that uses variation
+;
+;   vertical and smooth only work when you animate a Text control or a TextCanvas. An array, such
+;   as a line or your own items, is colored item by item as it is.
 ;
 ;   ColorAnim.Sweep({colors = Palette.rainbow, band_size = 'auto', direction = 'forward',
 ;                    color_mode = 'flow', fade_tail = 'auto', recolor_on = 'loop',
@@ -112,16 +128,16 @@
 ;       A band moves along the row; the rest stay unlit.
 ;       colors      an array of colors, or one color
 ;       band_size   items in the band
-;                   'auto': 3, fewer under 6 items
+;                   'auto': 3, fewer under 6 items; vertical: a quarter of the rows
 ;       direction   'forward': left to right
 ;                   'reverse': right to left
 ;                   'alternate': left to right, then back, leaving the row each time
 ;       color_mode  'flow': colors travel with the band
 ;                   'letter': each item has its own color, left to right
 ;                   'solid': the whole band is one color
-;       fade_tail   fades the band from its head into the control's color
+;       fade_tail   fades the band from its head into the item's color
 ;                   'auto': only with a single color in 'flow'
-;                   true: with a single color, or with 'solid'
+;                   true: in every color_mode, each lit item dims the further it is from the head
 ;                   false: never
 ;       recolor_on  when the next colors come in
 ;                   'loop': after each loop
@@ -137,64 +153,41 @@
 ;                   'reverse': the last color is seen first
 ;                   'random': shuffled
 ;
-;   ColorAnim.Converge({colors = Palette.rainbow, band_size = 'auto', direction = 'forward',
-;                       color_mode = 'flow', fade_tail = 'auto', recolor_on = 'loop',
-;                       loop_rest = 'auto', loops = 0, order = 'array', interval = 'auto'})
-;       Two bands move between the ends and the middle.
-;       colors      an array of colors, or one color
-;       band_size   items in each band
-;                   'auto': 3, fewer under 11 items
-;       direction   'forward': from both ends, meeting in the middle
-;                   'reverse': from the middle, splitting toward both ends
-;                   'alternate': in from the ends, across each other and out again
-;       color_mode  'flow': colors travel with the band
-;                   'letter': colors are mirrored ('alternate': colors[item])
-;                   'solid': the whole band is one color
-;       fade_tail   fades the band from its head into the control's color
-;                   'auto': only with a single color in 'flow'
-;                   true: with a single color, or with 'solid'
-;                   false: never
-;       recolor_on  when the next colors come in
-;                   'loop': after each loop
-;                   'frame': at every step
-;       loop_rest   ms to wait after each loop
-;                   'auto': 600, longer for short rows
-;       loops       stop after this many loops (0: keep going)
-;       order       'array': the first color is seen first
-;                   'reverse': the last color is seen first
-;                   'random': shuffled
-;
-;   ColorAnim.Cycle({colors = Palette.rainbow, direction = 'forward', band_size = 1,
+;   ColorAnim.Cycle({colors = Palette.rainbow, direction = 'forward', band_size = 'auto',
 ;                    order = 'array', interval = 'auto'})
 ;       Colors flow along the row in hard steps.
 ;       colors      an array of colors
 ;       direction   'forward': moves left to right
 ;                   'reverse': moves right to left
-;       band_size   items per color
+;       band_size   colors visible across the row (0: all items the same color)
+;                   'auto': one per item; vertical: 6
 ;       order       'array': the first color is seen first
 ;                   'reverse': the last color is seen first
 ;                   'random': a shuffled stream of colors
 ;
-;   ColorAnim.Fade({colors = Palette.rainbow, direction = 'forward', band_size = 0, steps = 40,
+;   ColorAnim.Fade({colors = Palette.rainbow, direction = 'forward', band_size = 'auto', ms_per_color = 1200,
 ;                   variation = 0, order = 'array', interval = 'auto'})
 ;       Every item blends smoothly through the colors.
 ;       colors      an array of colors
 ;       direction   'forward': colors travel left to right
 ;                   'reverse': colors travel right to left
-;       band_size   items per color (0: all items the same color)
-;       steps       frames per color
+;       band_size   colors visible across the row (0: all items the same color)
+;                   'auto': 0; with mirror or vertical, 3
+;       ms_per_color
+;                   ms to blend from one color to the next
 ;       variation   0 to 1. Above 0, items drift on their own, starting at random places at
 ;                   uneven speeds, and direction and band_size no longer apply
 ;       order       'array': the first color is seen first
 ;                   'reverse': the last color is seen first
 ;                   'random': shuffled
 ;
-;   ColorAnim.Breathing({colors = Palette.rainbow, period = 170, color_mode = 'solid',
+;   ColorAnim.Breathing({colors = Palette.rainbow, ms_per_breath = 5000, color_mode = 'solid',
 ;                        half_loop_rest = 0, loop_rest = 0, loops = 0, order = 'array',
 ;                        interval = 'auto'})
 ;       All items fade up to a color and back down.
 ;       colors      an array of colors
-;       period      frames per breath
+;       ms_per_breath
+;                   ms to fade up and back down
 ;       color_mode  'solid': all items one color, a new one each breath
 ;                   'letter': a color per item, moving on by a set each breath
 ;                   (by one if the array is no longer than the row)
@@ -212,8 +205,8 @@
 ;       colors      an array of colors
 ;       direction   'forward': moves left to right
 ;                   'reverse': moves right to left
-;       band_size   items from one bright crest to the next
-;                   'auto': the number of items, kept between 4 and 10
+;       band_size   waves visible across the row
+;                   'auto': one for every 10 items, at least 1; vertical: 1
 ;       color_mode  'solid': a color per wave
 ;                   'gradient': the whole array shaded across each wave
 ;       order       'array': the first color is seen first
@@ -230,12 +223,12 @@
 ;                   'array': colors handed out as given
 ;                   'reverse': the same, last color first
 ;
-;   ColorAnim.Twinkle({colors = Palette.rainbow, chance = 0.01, fade = 25, order = 'random',
+;   ColorAnim.Twinkle({colors = Palette.rainbow, chance = 0.01, fade_ms = 750, order = 'random',
 ;                      interval = 'auto'})
 ;       Items light up at random and fade back.
 ;       colors      an array of colors
 ;       chance      odds per item per frame of lighting up, 0 to 1
-;       fade        frames to fade back
+;       fade_ms     ms to fade back
 ;       order       'random': shuffled
 ;                   'array': each new light gets the next color
 ;                   'reverse': the same, last color first
@@ -243,7 +236,7 @@
 ;   About 'auto': short text crosses quickly and would repeat in a hurry, so these adjust to the
 ;   number of items. interval takes about 750 ms to cross, kept between 30 and 100 ms a frame.
 ;   loop_rest and half_loop_rest are 600 and 250 ms at 20 items or more, growing to 2.5 times that
-;   at 8 or fewer. band_size shrinks for short rows, so part of the row stays unlit or a whole wave
+;   at 8 or fewer. Sweep's band_size shrinks for short rows, so part of the row stays unlit or a whole wave
 ;   fits (see each effect). Give a number to fix any of them.
 ;
 ;       items          4       8      12      16     20+
@@ -274,7 +267,7 @@
 ;       loop 1, frame 3   . . B G R .       . . B R G .       . . R R R .
 ;       loop 2, frame 1   B G R . . .       R G B . . .       G G G . . .
 ;
-;   color_mode  (Ripple, colors: [red, green, blue], band_size: 12)
+;   color_mode  (Ripple, colors: [red, green, blue], band_size: 1)
 ;       Lowercase is dim; y (yellow) and c (cyan) are blends.
 ;                         'solid'                       'gradient'
 ;       wave 1            . . r r R R R R r r . .       . . b b c G G y r r . .
@@ -304,7 +297,6 @@
 ;   Color.luminance(color)                        perceived brightness, 0-255
 ;   Color.contrast(color)                         white or black, whichever reads better on color
 ;   Color.norm(color)                             any accepted form to 'RRGGBB'
-;   Color.of_control(ctrl)                        the text color a Gui control is drawn with
 ;   Color.parse(color)                            {r, g, b}
 ;   Color.hex(r, g, b)                            'RRGGBB'
 ;
@@ -317,6 +309,7 @@
 ;
 ;   An effect object can also have these:
 ;   interval, loop_rest, loops   properties, as above
+;   frame_ms                 property; in ColorAnim.Effect, the player sets it to the ms per frame
 ;   length(count)            a method: frames in one loop. loop_rest, loops and show() need it
 ;   pause(frame, count)      a method: ms to wait before drawing `frame` (0 for none)
 ;   reset(count)             a method: called before the first frame, for effects that remember things
@@ -326,21 +319,27 @@
 
 class ColorAnim {
     effect := ''
-    controls := []              ; the items to color (see ITEMS)
+    items := []                 ; what to color (see ITEMS)
 
     is_running => this._running
 
-    __New(effect := '', controls := []) {
+    canvas => this.items is TextCanvas ? this.items
+        : this.items is Gui.Control ? TextCanvas.for_control(this.items) : ''
+
+    __New(effect := '', items := []) {
         this.effect := effect
-        this.controls := controls
+        this.items := items
         this._running := false
-        this._ready := false          ; true once the controls' colors have been read
+        this._ready := false          ; true once the items' colors have been read
         this._active := ''            ; the effect being run: our own copy of `effect`
         this._frame := 0
-        this._count := 0
+        this._count := 0              ; items the effect sees: half of them when mirrored
+        this._total := 0
+        this._scale := 1              ; items per character: above 1 for pixel columns
+        this._mirror := false
+        this._canvas := ''            ; the canvas that tells us when its text changes
         this._last := []
-        this._controls := []          ; controls being animated, and the colors they had
-        this._originals := []
+        this._items := []             ; the items being animated
         this._tick := ObjBindMethod(this, 'step')
         this._resume := ObjBindMethod(this, 'resume')
     }
@@ -354,9 +353,14 @@ class ColorAnim {
         return this
     }
 
-    ; Picks up changed controls without restarting the animation
+    ; Picks up changed items without restarting the animation
     refresh() {
-        if !this._running
+        if !this._running {
+            this._ready := false        ; so the next show() rereads them
+            return this
+        }
+        list := this.resolve(this._active)
+        if !(list is Array && list.Length)      ; e.g. the text was just set to ''
             return this
         frame := this._frame
         this.prepare()
@@ -372,56 +376,86 @@ class ColorAnim {
         if !this._ready
             this.prepare()
         if !HasMethod(this._active, 'length')
-            throw ValueError('show() needs an effect that has loops, such as Sweep or Converge', -2)
+            throw ValueError('show() needs an effect that has loops, such as Sweep or Breathing', -2)
         this._frame := Round(Min(1, Max(0, fraction)) * (this._active.length(this._count) - 1))
         this.render()
         return this
     }
 
-    ; Copies the effect and reads the controls' colors, ready to draw
+    ; Copies the effect and reads the items' colors, ready to draw
     prepare() {
         if !this.effect
             throw ValueError('Set an effect first', -3)
-        if !(this.controls is Array && this.controls.Length)
-            throw ValueError('controls must be an array of Gui controls or canvas letters', -3)
-        count := this.controls.Length
         ; a copy, so players given the same effect don't share its memory. (The parentheses
         ; stop `this` being passed along.)
         this._active := this.effect is Class ? (this.effect)()
                       : this.effect is ColorAnim.Effect ? this.effect.Clone()
                       : this.effect
-        this._count := count
+        list := this.resolve(this._active)
+        if !(list is Array && list.Length)
+            throw ValueError('Nothing to animate: give a Text control with text, a canvas or an array', -3)
+        this._total := list.Length
+        this._mirror := HasProp(this._active, 'mirror') && this._active.mirror
+        this._count := count := this._mirror ? Ceil(list.Length / 2) : list.Length
+        this._scale := list[1] is CanvasColumn ? Max(1, list.Length / StrLen(list[1].canvas.text)) : 1
+        if (this._active is ColorAnim.Effect)
+            this._active.scale := this._scale           ; reset() needs it
         this._frame := 0
         this._last := []
-        this._controls := [], this._originals := []
-        for ctrl in this.controls {                     ; read before the first frame paints
-            this._controls.Push(ctrl)
-            this._originals.Push(Color.of_control(ctrl))
+        this._items := []
+        own_colors := []
+        for item in list {
+            this._items.Push(item)
+            own_colors.Push(Color.norm(item.color))
         }
         if (this._active is ColorAnim.Effect)
-            this._active.item_colors := this._originals.Clone()
+            this._active.item_colors := own_colors
         if HasMethod(this._active, 'reset')
             this._active.reset(count)
         this._ready := true
+        if (this._active is ColorAnim.Effect)
+        {
+            this._active.frame_ms := this.get_interval()    ; lets effects work in ms
+            this._active.speed := this._scale > 1           ; items to move per frame
+                ? this._scale * this._active.frame_ms / this.step_interval() : 1
+        }
+        if (list[1] is CanvasItem) {
+            this._canvas := list[1].canvas
+            this._canvas.players[this] := true
+        }
     }
 
-    ; stop() restores the controls' own colors; stop('4f4f4f') paints every item that color
+    ; The array of items that `items` stands for
+    resolve(effect) {
+        target := this.items
+        if (target is Gui.Control)
+            target := TextCanvas.for_control(target)
+        if (target is TextCanvas)
+            target := HasProp(effect, 'vertical') && effect.vertical ? target.rows
+                : HasProp(effect, 'smooth') && effect.smooth && effect.can_smooth() ? target.columns
+                : target.letters
+        return target
+    }
+
+    ; stop() restores the items' own colors; stop('4f4f4f') paints every item that color
     stop(tint?) {
         SetTimer(this._tick, 0)
         SetTimer(this._resume, 0)
+        if (this._canvas && this._canvas.players.Has(this))
+            this._canvas.players.Delete(this)
+        this._canvas := ''
         this._running := false
         this._ready := false
         this._last := []
         if IsSet(tint) {
             tint := Color.norm(tint)
-            for ctrl in this.controls
-                ctrl.SetFont('c' tint)
+            for item in (this._items.Length ? this._items : this.resolve(this.effect))
+                item.set_color(tint)
         } else {
-            for i, ctrl in this._controls
-                try ctrl.SetFont('c' this._originals[i])    ; try: the Gui may be gone
+            for item in this._items
+                try item.set_color(item.color)          ; try: the Gui may be gone
         }
-        this._controls := []
-        this._originals := []
+        this._items := []
         return this
     }
 
@@ -443,7 +477,7 @@ class ColorAnim {
             }
             wait := HasProp(effect, 'loop_rest') ? effect.loop_rest : 0
             if (wait = 'auto')
-                wait := ColorAnim.auto_rest(600, this._count)
+                wait := ColorAnim.auto_rest(600, Round(this._total / this._scale))
         }
         if HasMethod(effect, 'pause')
             wait := Max(wait, effect.pause(this._frame, this._count))
@@ -461,12 +495,15 @@ class ColorAnim {
     }
 
     ; ms per frame: the effect's, or 30 for a plain function. 'auto' slows down short text
-    get_interval() {
+    get_interval() => this._scale > 1 ? 15 : this.step_interval()
+
+    ; ms to move one character
+    step_interval() {
         effect := this._ready ? this._active : this.effect
         interval := HasProp(effect, 'interval') ? effect.interval : 30
         if (interval = 'auto') {
             ; about 750 ms across with the default band, kept between 30 and 100 ms a frame
-            return Max(30, Min(100, Round(750 / (this._count + 3))))
+            return Max(30, Min(100, Round(750 / (this._count / this._scale + 3))))
         }
         return interval
     }
@@ -480,7 +517,10 @@ class ColorAnim {
                 continue
             this._last.Length := Max(this._last.Length, A_Index)
             this._last[A_Index] := tint
-            this._controls[A_Index].SetFont('c' tint)
+            this._items[A_Index].set_color(tint)
+            other := this._items.Length + 1 - A_Index
+            if (this._mirror && other != A_Index)
+                this._items[other].set_color(tint)
         }
     }
 
@@ -513,9 +553,20 @@ class ColorAnim {
     ; What every built-in effect extends
     class Effect {
         interval := 'auto'          ; ms per frame (read by the player)
-        item_colors := []           ; each control's own color, filled in by the player
+        item_colors := []           ; each item's own color, filled in by the player
+        frame_ms := 30              ; ms per frame, filled in by the player
+        smooth := false             ; color pixel columns instead of letters
+        scale := 1                  ; items per character, filled in by the player
+        speed := 1                  ; items to move per frame, filled in by the player
+
+        can_smooth() => false
+
+        ; how many one-character moves have happened by this frame
+        steps_at(frame) => frame * this.speed / this.scale
 
         order := 'array'            ; 'array', 'reverse' or 'random'
+        mirror := false             ; run from both ends at once (done by the player)
+        vertical := false           ; color pixel rows instead of letters
         _seed := Random(0, 0x7FFFFFFF)
         _decks := Map()
 
@@ -570,7 +621,7 @@ class ColorAnim {
             return cards
         }
 
-        ; The unlit color of one item: the color its control had at start()
+        ; The unlit color of one item: its own color
         base_for(item) => this.item_colors[item]
     }
 
@@ -613,34 +664,41 @@ class ColorAnim {
         reset(count) {
             super.reset(count)
             if (this.band_size = 'auto')
-                this.band_size := this.auto_band(count)
+                this.band_size := this.auto_band(Max(1, Round(count / this.scale)))
         }
 
+        can_smooth() => true
+
+        ; frames to cross once; the last one is all unlit
+        crossing(count) => Ceil((count + this.band_size * this.scale - 1) / this.speed) + 1
+
         ; at most half of a short row
-        auto_band(count) => Min(3, Max(1, count // 2))
+        auto_band(count) => this.vertical ? Max(1, count // 4) : Min(3, Max(1, count // 2))
 
         ; frames in one loop; for 'alternate', there and back
-        length(count) => (this.direction = 'alternate' ? 2 : 1) * (count + this.band_size)
+        length(count) => (this.direction = 'alternate' ? 2 : 1) * this.crossing(count)
 
         Call(item, frame, count) {
-            trip := count + this.band_size                  ; one way across; its last frame is all unlit
+            trip := this.crossing(count)
             backward := this.direction = 'reverse'
                 || (this.direction = 'alternate' && Mod(frame // trip, 2))
             position := backward ? count + 1 - item : item
-            k := Mod(frame, trip) + 1 - position        ; 0 = head ... band_size-1 = tail
-            return this.band_color(k, item, this.recolors(frame, count), count)
+            head := Min(Mod(frame, trip) * this.speed, count + this.band_size * this.scale - 1)
+            k := (head + 1 - position) / this.scale     ; 0 = head ... band_size = past the tail
+            return this.band_color(k, item, this.recolors(frame, count)
+                , Round(count / this.scale), Ceil(item / this.scale))
         }
 
         pause(frame, count) => (this.direction = 'alternate' && frame > 0
-            && Mod(frame, count + this.band_size) = 0)
-            ? (this.half_loop_rest = 'auto' ? ColorAnim.auto_rest(250, count) : this.half_loop_rest)
+            && Mod(frame, this.crossing(count)) = 0)
+            ? (this.half_loop_rest = 'auto' ? ColorAnim.auto_rest(250, Round(count / this.scale)) : this.half_loop_rest)
             : 0
 
         ; how many times the colors have moved on by this frame
         recolors(frame, count) {
             switch this.recolor_on, 'Off' {
-                case 'frame':     return frame
-                case 'half_loop': return frame // (count + this.band_size)
+                case 'frame':     return Floor(this.steps_at(frame))
+                case 'half_loop': return frame // this.crossing(count)
                 default:          return frame // this.length(count)
             }
         }
@@ -656,73 +714,47 @@ class ColorAnim {
             ; on by as many colors as are showing, unless the whole array already shows
             shift := (n > shown || this.order = 'random') ? recolors * shown : 0
             fade := this.fade_tail = 'auto' ? (n = 1 && this.color_mode = 'flow') : this.fade_tail
-            if (fade && (n = 1 || this.color_mode = 'solid'))      ; only one color to fade
-                return Color.blend(this.color_at(shift), this.base_for(item), k / this.band_size)
-            if (this.color_mode = 'letter')
-                return this.color_at(slot - 1 + shift)
-            if (this.color_mode = 'solid')
-                return this.color_at(shift)
-            return this.color_at(shift + k)         ; the head gets the first color
-        }
-    }
-
-    ; Two bands. 'forward' starts them at both ends and meets in the middle, 'reverse' starts in
-    ; the middle and splits toward the ends, and 'alternate' brings them in from the ends, across
-    ; each other and out again. The other options are Sweep's.
-    class Converge extends ColorAnim.Sweep {
-        __New(opts := {}) {
-            if opts.HasOwnProp('half_loop_rest')
-                throw ValueError('Converge has no half_loop_rest; use loop_rest', -2)
-            super.__New(opts)
-            if (this.recolor_on = 'half_loop')
-                throw ValueError("recolor_on: 'half_loop' is only for Sweep", -2)
-        }
-
-        ; two bands share the row, so each gets half the room
-        auto_band(count) => Min(3, Max(1, Ceil(count / 2) // 2))
-
-        length(count) => (this.direction = 'alternate' ? count : Ceil(count / 2)) + this.band_size
-
-        Call(item, frame, count) {
-            length := this.length(count)
-            if (this.direction = 'alternate') {
-                head := Mod(frame, length) + 1
-                k := head - item                        ; the band from the left
-                other := head - (count + 1 - item)      ; the band from the right
-                if (k < 0 || k >= this.band_size || (other >= 0 && other < k))
-                    k := other                          ; where they overlap, nearest head wins
-                return this.band_color(k, item, this.recolors(frame, count), count)
+            switch this.color_mode {
+                case 'letter': tint := this.color_at(slot - 1 + shift)
+                case 'solid':  tint := this.color_at(shift)
+                default:       tint := this.color_at(shift + Floor(k))  ; the head gets the first color
             }
-            half := Ceil(count / 2)
-            distance := Min(item, count + 1 - item)     ; 1 at the ends, `half` in the middle
-            if (this.direction = 'reverse')
-                distance := half + 1 - distance
-            k := Mod(frame, length) + 1 - distance
-            return this.band_color(k, item, this.recolors(frame, count), half, distance)
+            return fade ? Color.blend(tint, this.base_for(item), k / this.band_size) : tint
         }
-
-        pause(frame, count) => 0          ; no halfway wait: its loop ends where loop_rest is
     }
 
     ; Colors flow along the row in hard steps.
     ;   band_size   items per color
     class Cycle extends ColorAnim.Effect {
         colors := Palette.rainbow.Clone()
-        band_size := 1
+        band_size := 'auto'
         direction := 'forward'
 
         __New(opts := {}) {
             ColorAnim.apply(this, opts)
             if !(this.direction ~= 'i)^(forward|reverse)$')
                 throw ValueError("direction must be 'forward' or 'reverse'", -2)
-            if (this.band_size < 1)
-                throw ValueError('band_size must be 1 or more', -2)
+            if (this.band_size != 'auto' && this.band_size < 0)
+                throw ValueError('band_size must be 0 or more', -2)
         }
 
+        reset(count) {
+            super.reset(count)
+            if (this.band_size = 'auto' && count)
+                this.band_size := this.vertical ? 6 : Round(count / this.scale)
+        }
+
+        can_smooth() => true
+
         Call(item, frame, count) {
-            place := (item - 1) // this.band_size
+            colors := Min(this.band_size, count)        ; can't show more than one per item
+            if (this.scale > 1) {                       ; smooth: slide instead of stepping
+                ahead := this.direction = 'reverse' ? item - 1 : count - item
+                return this.color_at(Floor(this.steps_at(frame) + ahead * colors / count))
+            }
+            place := Floor((item - 1) * colors / count)
             if (this.direction != 'reverse')            ; count places from the front of the flow
-                place := (count - 1) // this.band_size - place
+                place := Floor((count - 1) * colors / count) - place
             step := frame + place
             return this.color_at(step)
         }
@@ -737,21 +769,23 @@ class ColorAnim {
     class Fade extends ColorAnim.Effect {
         colors := Palette.rainbow.Clone()
         direction := 'forward'
-        band_size := 0
-        steps := 40
+        band_size := 'auto'
+        ms_per_color := 1200
         variation := 0
 
         __New(opts := {}) {
             ColorAnim.apply(this, opts)
             if !(this.direction ~= 'i)^(forward|reverse)$')
                 throw ValueError("direction must be 'forward' or 'reverse'", -2)
-            if (this.band_size < 0 || this.steps <= 0 || this.variation < 0 || this.variation > 1)
-                throw ValueError('band_size must be 0 or more, steps above 0, variation 0 to 1', -2)
+            if ((this.band_size != 'auto' && this.band_size < 0) || this.ms_per_color <= 0 || this.variation < 0 || this.variation > 1)
+                throw ValueError('band_size must be 0 or more, ms_per_color above 0, variation 0 to 1', -2)
             this.reset(0)
         }
 
         reset(count) {
             super.reset(count)
+            if (this.band_size = 'auto' && count)
+                this.band_size := this.mirror || this.vertical ? 3 : 0
             this._phase := []
             this._speed := []
             loop count {
@@ -761,15 +795,17 @@ class ColorAnim {
             }
         }
 
+        can_smooth() => this.variation = 0
+
         Call(item, frame, count) {
             if (this.variation > 0) {
                 if (this._phase.Length != count)
                     this.reset(count)
-                t := this._phase[item] + frame * this._speed[item] / this.steps
+                t := this._phase[item] + frame * this._speed[item] * this.frame_ms / this.ms_per_color
             } else {
-                t := frame / this.steps
+                t := frame * this.frame_ms / this.ms_per_color
                 if (this.band_size > 0)     ; the item at the front of the flow has the first color
-                    t += (this.direction = 'reverse' ? item - 1 : count - item) / this.band_size
+                    t += (this.direction = 'reverse' ? item - 1 : count - item) * this.band_size / count
             }
             whole := Floor(t)
             return Color.blend(this.color_at(whole), this.color_at(whole + 1), t - whole)
@@ -780,7 +816,7 @@ class ColorAnim {
     ;   period   frames per breath
     class Breathing extends ColorAnim.Effect {
         colors := Palette.rainbow.Clone()
-        period := 170
+        ms_per_breath := 5000
         color_mode := 'solid'       ; 'solid' = all one color, 'letter' = a color per item
         half_loop_rest := 0         ; ms to hold at full color
         loop_rest := 0              ; ms to wait between breaths
@@ -794,14 +830,15 @@ class ColorAnim {
                 throw ValueError('half_loop_rest, loop_rest and loops must be 0 or more', -2)
         }
 
-        length(count) => this.period                    ; one breath is one loop
+        length(count) => Max(2, Round(this.ms_per_breath / this.frame_ms))    ; one breath is one loop
 
         ; asked before drawing `frame`, so the frame on screen is the one before it: the peak
-        pause(frame, count) => Mod(frame, this.period) = this.period // 2 + 1 ? this.half_loop_rest : 0
+        pause(frame, count) => Mod(frame, this.length(count)) = this.length(count) // 2 + 1 ? this.half_loop_rest : 0
 
         Call(item, frame, count) {
-            breath := frame // this.period
-            t := Mod(frame, this.period) / this.period
+            period := this.length(count)                ; frames per breath
+            breath := frame // period
+            t := Mod(frame, period) / period
             index := breath
             if (this.color_mode = 'letter') ; on by a whole set, or by one if every color already shows
                 index := item - 1 + breath * (this.colors.Length > count ? count : 1)
@@ -884,15 +921,18 @@ class ColorAnim {
         reset(count) {
             super.reset(count)
             if (this.band_size = 'auto')        ; one whole wave on a short row
-                this.band_size := Min(10, Max(4, count))
+                this.band_size := this.vertical ? 1 : Max(1, count / this.scale / 10)
         }
+
+        can_smooth() => true
 
         Call(item, frame, count) {
             position := this.direction = 'reverse' ? count + 1 - item : item
             ; the wave moves 0.15 radians a frame; `interval` sets how fast that looks
-            phase := frame * 0.15 - (position - 1) * 6.283185307179586 / this.band_size
+            wavelength := count / this.band_size            ; items from crest to crest
+            phase := this.steps_at(frame) * 0.15 - (position - 1) * 6.283185307179586 / wavelength
             wave := Floor(phase / 6.283185307179586)        ; which wave this is: picks the color
-            first := Ceil((count - 1) / this.band_size)     ; waves already on the row at frame 0
+            first := Ceil((count - 1) / wavelength)     ; waves already on the row at frame 0
             if (this.color_mode = 'gradient') {
                 n := this.colors is Palette.Generated ? 3 : this.colors.Length
                 ; 0 at the wave's front, 1 at its back. The array is fitted into the middle 60%,
@@ -913,7 +953,7 @@ class ColorAnim {
         colors := Palette.rainbow.Clone()
         order := 'random'
         chance := 0.01              ; odds per item per frame of lighting up (0 to 1)
-        fade := 25                  ; frames to fade back
+        fade_ms := 750              ; ms to fade back
 
         __New(opts := {}) {
             ColorAnim.apply(this, opts)
@@ -946,7 +986,7 @@ class ColorAnim {
 
         advance() {
             for i, bright in this._bright {
-                bright := Max(0, bright - 1 / this.fade)
+                bright := Max(0, bright - this.frame_ms / this.fade_ms)
                 if (Random(0.0, 1.0) < this.chance) {
                     bright := 1
                     this._color[i] := this.next_color()
@@ -1025,20 +1065,6 @@ class Color {
         return this.hex(rgb.r, rgb.g, rgb.b)
     }
 
-    ; The text color a control is drawn with. Gui controls have no property for this, so ask the
-    ; way Windows does when painting: send the parent WM_CTLCOLOR* and see what color it sets
-    static of_control(ctrl) {
-        if ctrl.HasProp('color')                        ; drawn items keep their own
-            return this.norm(ctrl.color)
-        message := ctrl.Type = 'Edit' ? 0x133 : 0x138   ; WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC
-        hdc := DllCall('GetDC', 'ptr', ctrl.Hwnd, 'ptr')
-        parent := DllCall('GetParent', 'ptr', ctrl.Hwnd, 'ptr')
-        DllCall('SendMessageW', 'ptr', parent, 'uint', message, 'ptr', hdc, 'ptr', ctrl.Hwnd, 'ptr')
-        bgr := DllCall('GetTextColor', 'ptr', hdc, 'uint')
-        DllCall('ReleaseDC', 'ptr', ctrl.Hwnd, 'ptr', hdc)
-        return this.hex(bgr & 0xFF, (bgr >> 8) & 0xFF, (bgr >> 16) & 0xFF)
-    }
-
     ; amount 0 = black, 1 = unchanged, above 1 = brighter
     static scale(color, amount) {
         rgb := this.parse(color)
@@ -1096,30 +1122,126 @@ class Color {
 }
 
 
-; Draws a line of text into a memory bitmap, then copies it to the screen
+; Paints a Text control's text, and optionally a line, into a memory bitmap, then copies it to
+; the screen
 class TextCanvas {
-    __New(goo, text, position, bg, text_color) {
-        this.bg      := Color.norm(bg)
-        this.letters := []
-        this.ctrl    := goo.AddText(position)
-        this.set_text(text, text_color)
+    static canvases := Map()        ; by control handle, so a control is only taken over once
 
-        this.ctrl.OnMessage(0x0014, (*) => 1)               ; WM_ERASEBKGND: never blank it first
-        this.ctrl.OnMessage(0x000F, (*) => this.paint())    ; WM_PAINT
-        DllCall('SetWindowPos', 'ptr', this.ctrl.Hwnd, 'ptr', 0,                ; above the edit box
-                'int', 0, 'int', 0, 'int', 0, 'int', 0, 'uint', 0x13)
+    static for_control(ctrl) {
+        found := this.canvases.Get(ctrl.Hwnd, '')
+        return found && found.ctrl = ctrl ? found : TextCanvas(ctrl)
     }
 
-    ; Replaces the text, refilling the same `letters` array so ColorAnim keeps seeing it
-    set_text(text, text_color) {
+    __New(ctrl, opts := {}) {
+        if (ctrl.Type != 'Text')
+            throw ValueError('TextCanvas needs a Text control', -2)
+        settings := {background: ''}
+        ColorAnim.apply(settings, opts)
+        this.ctrl    := ctrl
+        this.style   := DllCall('GetWindowLongW', 'ptr', ctrl.Hwnd, 'int', -16, 'uint')
+        this.read_colors()
+        if (settings.background != '')
+            this.bg := Color.norm(settings.background)
+        this.letters := []
+        this.rows    := []
+        this.columns := []
+        this.column_width := Max(1, Round(3 * A_ScreenDPI / 96))
+        this.line    := []
+        this.line_style := ''
+        this.players := Map()           ; animations to refresh when the text changes
+        this.mode := 'letters'          ; which of the three ways of coloring text was used last
+        this.load(ctrl.Text)
+
+        ctrl.OnMessage(0x0014, (*) => 1)               ; WM_ERASEBKGND: never blank it first
+        ctrl.OnMessage(0x000F, (*) => this.paint())    ; WM_PAINT
+        DllCall('SetWindowPos', 'ptr', ctrl.Hwnd, 'ptr', 0,                ; above the edit box
+                'int', 0, 'int', 0, 'int', 0, 'int', 0, 'uint', 0x13)
+        TextCanvas.canvases[ctrl.Hwnd] := this
+        this.redraw()
+    }
+
+    ; Gui controls have no property for their colors, so ask the way Windows does when painting:
+    ; send the parent WM_CTLCOLORSTATIC and see what it sets
+    read_colors() {
+        hwnd := this.ctrl.Hwnd
+        hdc := DllCall('GetDC', 'ptr', hwnd, 'ptr')
+        parent := DllCall('GetParent', 'ptr', hwnd, 'ptr')
+        brush := DllCall('SendMessageW', 'ptr', parent, 'uint', 0x138, 'ptr', hdc, 'ptr', hwnd, 'ptr')
+        this.text_color := rgb(DllCall('GetTextColor', 'ptr', hdc, 'uint'))
+        if (brush = DllCall('GetStockObject', 'int', 5, 'ptr')) {      ; BackgroundTrans
+            back := this.ctrl.Gui.BackColor
+            this.bg := back != '' ? Color.norm(back) : rgb(DllCall('GetSysColor', 'int', 15, 'uint'))
+        } else
+            this.bg := rgb(DllCall('GetBkColor', 'ptr', hdc, 'uint'))
+        DllCall('ReleaseDC', 'ptr', hwnd, 'ptr', hdc)
+
+        rgb(bgr) => Color.hex(bgr & 0xFF, (bgr >> 8) & 0xFF, (bgr >> 16) & 0xFF)
+    }
+
+    ; Replaces the text, refilling the same arrays so ColorAnim keeps seeing them
+    set_text(text, text_color?) {
+        if IsSet(text_color)
+            this.text_color := Color.norm(text_color)
+        this.ctrl.Text := text
+        this.load(text)
+        for player in this.players
+            player.refresh()
+        this.redraw()
+    }
+
+    load(text) {
+        if !(this.style & 0x80)                             ; '&' marks a shortcut key; '&&' is one '&'
+            text := RegExReplace(text, '&(.)', '$1')
         this.text := text
+        this.mode := 'letters'
         this.letters.Length := 0
         loop parse text {
             if A_LoopField != ' '
-                this.letters.Push(CanvasLetter(this.ctrl, A_LoopField, A_Index - 1, Color.norm(text_color)))
+                this.letters.Push(CanvasLetter(this, this.text_color, A_LoopField, A_Index - 1))
         }
-        DllCall('InvalidateRect', 'ptr', this.ctrl.Hwnd, 'ptr', 0, 'int', 0)
+        this.rows.Length := 0
+        loop this.text_size('Ay').height
+            this.rows.Push(CanvasRow(this, this.text_color))
+        this.columns.Length := 0
+        loop Ceil(this.text_size(text).width / this.column_width)
+            this.columns.Push(CanvasColumn(this, this.text_color))
     }
+
+    add_line(opts := {}) {
+        style := {thickness: 2, edge: 'bottom', span: 'control', color: this.text_color, segments: 30}
+        ColorAnim.apply(style, opts)
+        if !(style.edge ~= 'i)^(top|bottom)$')
+            throw ValueError("edge must be 'top' or 'bottom'", -2)
+        if !(style.span ~= 'i)^(control|text)$')
+            throw ValueError("span must be 'control' or 'text'", -2)
+        style.thickness := Max(1, Round(style.thickness * A_ScreenDPI / 96))
+        this.line_style := style
+        this.line := []
+        own := Color.norm(style.color)
+        loop style.segments
+            this.line.Push(CanvasItem(this, own))
+        this.redraw()
+        return this.line
+    }
+
+    remove_line() {
+        this.line := []
+        this.redraw()
+    }
+
+    ; pixel size of a string in the control's font
+    text_size(str) {
+        hwnd := this.ctrl.Hwnd
+        hdc := DllCall('GetDC', 'ptr', hwnd, 'ptr')
+        old := DllCall('SelectObject', 'ptr', hdc, 'ptr', SendMessage(0x0031,,, this.ctrl), 'ptr')
+        size := Buffer(8, 0)
+        DllCall('GetTextExtentPoint32W', 'ptr', hdc, 'str', str, 'int', StrLen(str), 'ptr', size)
+        DllCall('SelectObject', 'ptr', hdc, 'ptr', old, 'ptr')
+        DllCall('ReleaseDC', 'ptr', hwnd, 'ptr', hdc)
+        return {width: NumGet(size, 0, 'int'), height: NumGet(size, 4, 'int')}
+    }
+
+    redraw() => DllCall('InvalidateRect', 'ptr', this.ctrl.Hwnd, 'ptr', 0, 'int', 0)
 
     paint() {
         ps := Buffer(A_PtrSize = 8 ? 72 : 64, 0)
@@ -1136,10 +1258,50 @@ class TextCanvas {
         oldFont := DllCall('SelectObject', 'ptr', mem, 'ptr', SendMessage(0x0031,,, this.ctrl), 'ptr')
         DllCall('SetBkMode', 'ptr', mem, 'int', 1)          ; transparent behind each letter
 
-        left := (w - width_of(StrLen(this.text))) // 2
-        for letter in this.letters {
-            DllCall('SetTextColor', 'ptr', mem, 'uint', bgr(letter.color))
-            DllCall('TextOutW', 'ptr', mem, 'int', left + width_of(letter.index), 'int', 0, 'str', letter.char, 'int', 1)
+        size := Buffer(8, 0)
+        DllCall('GetTextExtentPoint32W', 'ptr', mem, 'str', this.text, 'int', StrLen(this.text), 'ptr', size)
+        tw := NumGet(size, 0, 'int'), th := this.rows.Length
+        align := this.style & 0x3                   ; 0 left, 1 center, 2 right
+        left := align = 1 ? (w - tw) // 2 : align = 2 ? w - tw : 0
+        top := this.style & 0x200 ? (h - th) // 2 : 0
+        if (this.mode = 'columns') {
+            clip := Buffer(16, 0)
+            NumPut('int', h, clip, 12)
+            for column in this.columns {            ; the whole text once per strip, clipped to it
+                edge := left + (A_Index - 1) * this.column_width
+                NumPut('int', A_Index = 1 ? 0 : edge, clip, 0)
+                NumPut('int', A_Index = this.columns.Length ? w : edge + this.column_width, clip, 8)
+                DllCall('SetTextColor', 'ptr', mem, 'uint', bgr(column.tint))
+                DllCall('ExtTextOutW', 'ptr', mem, 'int', left, 'int', top, 'uint', 4, 'ptr', clip
+                      , 'str', this.text, 'uint', StrLen(this.text), 'ptr', 0)
+            }
+        } else if (this.mode = 'rows') {
+            clip := Buffer(16, 0)
+            NumPut('int', w, clip, 8)
+            for row in this.rows {                  ; the whole text once per row, clipped to it
+                NumPut('int', top + A_Index - 1, clip, 4)
+                NumPut('int', top + A_Index, clip, 12)
+                DllCall('SetTextColor', 'ptr', mem, 'uint', bgr(row.tint))
+                DllCall('ExtTextOutW', 'ptr', mem, 'int', left, 'int', top, 'uint', 4, 'ptr', clip
+                      , 'str', this.text, 'uint', StrLen(this.text), 'ptr', 0)
+            }
+        } else {
+            for letter in this.letters {
+                DllCall('SetTextColor', 'ptr', mem, 'uint', bgr(letter.tint))
+                DllCall('TextOutW', 'ptr', mem, 'int', left + width_of(letter.index), 'int', top, 'str', letter.char, 'int', 1)
+            }
+        }
+        for segment in this.line {
+            style := this.line_style
+            x := style.span = 'text' ? left : 0
+            span := style.span = 'text' ? tw : w
+            y := style.edge = 'top' ? 0 : h - style.thickness
+            part := Buffer(16, 0)
+            NumPut('int', x + span * (A_Index - 1) // this.line.Length, 'int', y
+                 , 'int', x + span * A_Index // this.line.Length, 'int', y + style.thickness, part)
+            fill := DllCall('CreateSolidBrush', 'uint', bgr(segment.tint), 'ptr')
+            DllCall('FillRect', 'ptr', mem, 'ptr', part, 'ptr', fill)
+            DllCall('DeleteObject', 'ptr', fill)
         }
         DllCall('BitBlt', 'ptr', hdc, 'int', 0, 'int', 0, 'int', w, 'int', h
               , 'ptr', mem, 'int', 0, 'int', 0, 'uint', 0x00CC0020)
@@ -1165,17 +1327,43 @@ class TextCanvas {
     }
 }
 
-; What ColorAnim colors: it only remembers its color and asks the canvas to repaint
-class CanvasLetter {
-    __New(canvas_ctrl, char, index, text_color) {
-        this.canvas_ctrl := canvas_ctrl
-        this.char  := char
-        this.index := index
-        this.color := text_color
+; What ColorAnim colors: `color` is its own color, `tint` what is on screen now
+class CanvasItem {
+    __New(canvas, own_color) {
+        this.canvas := canvas
+        this.color := own_color
+        this.tint := own_color
     }
 
-    SetFont(options) {
-        this.color := SubStr(options, 2)                    ; ColorAnim passes 'cRRGGBB'
-        DllCall('InvalidateRect', 'ptr', this.canvas_ctrl.Hwnd, 'ptr', 0, 'int', 0)
+    set_color(tint) {
+        this.tint := tint
+        this.canvas.redraw()
+    }
+}
+
+class CanvasLetter extends CanvasItem {
+    __New(canvas, own_color, char, index) {
+        super.__New(canvas, own_color)
+        this.char := char
+        this.index := index
+    }
+
+    set_color(tint) {
+        this.canvas.mode := 'letters'
+        super.set_color(tint)
+    }
+}
+
+class CanvasRow extends CanvasItem {
+    set_color(tint) {
+        this.canvas.mode := 'rows'
+        super.set_color(tint)
+    }
+}
+
+class CanvasColumn extends CanvasItem {
+    set_color(tint) {
+        this.canvas.mode := 'columns'
+        super.set_color(tint)
     }
 }

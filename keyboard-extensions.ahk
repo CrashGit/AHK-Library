@@ -2,6 +2,7 @@
 #Include <audio>
 #Include <mouse>
 #Include <gui-extensions>
+#Include <color-animation>
 
 
 Keyboard.Layer := Class('Layer')
@@ -67,7 +68,8 @@ Keyboard.Layer.Disable := (this) {
     this._layer := this.default
     this.Layer_Gui.Hide()
     this.ShowHotkeys(false)
-    SetTimer(this.border_rgb, 0)
+    this.border_anim.Stop()
+    ; SetTimer(this.border_rgb, 0)
     try Mouse.Layer.Disable()
 }
 
@@ -75,7 +77,8 @@ Keyboard.Layer.Gui_Text_Update := (this, additionalText := '') {
     this.layerText.value      := 'Keyboard Layer:    ' . this._layer ' ' additionalText
     this.mouseLayerText.value := 'Mouse Layer:    '    . Mouse.Layer.enabled
 
-    SetTimer(this.border_rgb, 10)   ; show rgb border
+    ; SetTimer(this.border_rgb, 10)   ; show rgb border
+    this.border_anim.Start()
     this.Layer_Gui.Show('x0 y0 w' A_ScreenWidth*(96/A_ScreenDPI) ' h48 NoActivate')
     this.ShowHotkeys()
 }
@@ -207,9 +210,21 @@ Keyboard.Layer.__Create_Layer_Gui := (this) {
     this.Layer_Gui.Show('x0 y0 w' A_ScreenWidth*dpi ' h48 NoActivate NA')
 
     border := this.Layer_Gui.AddBorder('bottom', 1)
-    this.border_rgb := ObjBindMethod(border, 'ColorShift')
+    effect := ColorAnim.Fade({colors: Color.rainbow(), steps: 64, interval: 15})
+    this.border_anim := ColorAnim(effect, [BackColorItem(border, 'ff0000')])
+
+    ; this.border_rgb := ObjBindMethod(border, 'ColorShift')
 
     this.Layer_Gui.Hide()
 }
 
 Keyboard.Layer.__Create_Layer_Gui()
+
+; quick wrapper for backcolor gui option with ColorAnim library
+class BackColorItem {
+    __New(win, color) {
+        this.win := win
+        this.color := color
+    }
+    SetFont(options) => this.win.BackColor := SubStr(options, 2)    ; receives 'cRRGGBB'
+}
