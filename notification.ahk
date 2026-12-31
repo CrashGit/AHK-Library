@@ -122,7 +122,10 @@ class Notification
     static ShowFullNotificationInToolTip(wParam, lParam, msg, Hwnd) {
         if Hwnd != this.prevHwnd
         {
-            currCtrl := GuiCtrlFromHwnd(Hwnd)
+            try currCtrl := GuiCtrlFromHwnd(Hwnd)
+            catch {
+                return
+            }
 
             if currCtrl
             {

@@ -6,6 +6,7 @@
 /**==================================[ Libraries ]==================================**/
 #Include clipboard-history.ahk
 #Include window-preview.ahk
+#Include notification.ahk
 
 
 /**=================================================================================**/
@@ -2606,3 +2607,141 @@ PreviewWindow(window := 'A', x?, y?, width := 600) {
         DllCall('dwmapi.dll\DwmExtendFrameIntoClientArea', 'Ptr', hwnd, 'Ptr', margins)
     }
 }
+
+
+runner_reload_script(script_name, sound_frequency := 700, notification_title := 'Reloaded Script') {
+    __reload_or_kill_helper(Run, script_name, sound_frequency, notification_title)
+}
+
+runner_quit_script(script_name, sound_frequency := 100, notification_title := 'Killed Script') {
+    __reload_or_kill_helper(WinClose, script_name, sound_frequency, notification_title)
+}
+
+__reload_or_kill_helper(reload_or_kill_script, script_name, sound_frequency := 1000, notification_title) {
+    prev_setting := DetectHiddenWindows('On')
+    list := WinGetList('ahk_class AutoHotkey')  ; creates a list of all running ahk scripts
+
+    for id in list {
+        title := WinGetTitle('ahk_id ' id)      ; get title of each id during the loop
+        if InStr(title, script_name) {
+            reload_or_kill_script(title)
+            title := RegExReplace(title, ' - AutoHotkey v[\- .0-9a-z]+$')   ; trims end of file name
+            title := RegExReplace(title, '^.+\\|\.+$')                      ; converts the path name to just the name of the file
+
+            Notification.Display(notification_title, title, sound_frequency)
+            break
+        }
+    }
+
+    DetectHiddenWindows(prev_setting)
+}
+
+runner_open_file(script_name, sound_frequency := 1000, notification_title := 'Opening File') {
+    file_menu_gui_helper(false, script_name, sound_frequency, notification_title)
+}
+
+runner_edit_file(script_name, sound_frequency := 1000, notification_title := 'Editing File') {
+    file_menu_gui_helper(true, script_name, sound_frequency := 1000, notification_title)
+}
+
+file_menu_gui_helper(to_be_edited, script_name, sound_frequency := 1000, notification_title) {
+    editor_path := 'C:\Users\' A_UserName '\AppData\Local\Programs\Microsoft VS Code\Code.exe '
+    characters := '\\[0-9A-Za-z-_\{\}\[\]\(\)\. ]+'  ; possible characters in path/file name, may have missed some
+    run_script  := ''
+    check_if_toBeEdited := to_be_edited ? editor_path : run_script
+    file_paths_array := []    ; stores the paths of files found
+    longest_name    := 0     ; everything related to this is an attempt to center the menu to the screen
+
+    CoordMode('Menu')
+    file_menu := Menu()
+
+    ; looks for any file containing the inputted text
+    ; found an issue where .ahk_l files slipped by >:(
+    loop files, A_ScriptDir '\..\..\*' RTrim(script_name) '*.*', 'R' {
+        RegExMatch(A_LoopFileFullPath, characters characters '\..*$', &file_name)   ; store filename and previous folder as string
+
+        if file_name.Len > longest_name
+            longest_name := file_name.Len
+
+        file_paths_array.Push(A_LoopFileFullPath)
+        file_menu.Insert(, file_name[], (file_name, file_pos, submenu) => RunOrEditMenuFile(file_name, file_pos, submenu))
+        file_menu.SetIcon(file_name[], 'shell32.dll', 270, 0)
+        file_menu.Add()
+    }
+
+    file_menu.Delete((file_paths_array.Length * 2) '&') ; removes extra separator at the end
+
+    if file_paths_array.Length = 0 {
+        return
+    } else if file_paths_array.Length = 1 {      ; if only one match found, run/edit it
+        Run(check_if_toBeEdited '"' file_paths_array[1] '"')
+        RunOrEdit_Notification(file_paths_array[1])
+    } else {
+        AddProgressBar('Gathering Files')
+        file_menu.Show((A_ScreenWidth / 2) - ((longest_name * 2) + 100), (A_ScreenHeight / 2) - (23 * file_paths_array.Length)) ; can't get proper width :( 23 is half the height of a menu item, use Window Spy to guesstimate
+    }
+
+    RunOrEditMenuFile(filename, filePos, submenu) {
+        AddProgressBar('Opening file...', true)
+        Run(check_if_toBeEdited '"' file_paths_array[Ceil(filePos / 2)] '"')
+        RunOrEdit_Notification(filename)
+    }
+
+    RunOrEdit_Notification(filename) {
+        filename := RegExReplace(filename, '^.+\\|\.+$')
+        Notification.Display(notification_title, filename, sound_frequency)
+    }
+}
+
+runner_new_file(file_name, ext_name, sound_frequency := 1000) {
+    new_file_extension_helper(file_name, ext_name)
+    Notification.Display('Creating File', file_name '.' ext_name, sound_frequency)
+}
+
+new_file_extension_helper(file_name, file_ext) {
+    selected_directory := DirSelect('*C:\Users\Crash\Desktop\My Files\Coding\autohotkey',, 'Select the folder you want the file to be created in')  ; choose directory to create new file
+    if selected_directory = ''  ; cancels file creation if user cancels folder selection
+        return
+
+    editor_path := 'C:\Users\' A_UserName '\AppData\Local\Programs\Microsoft VS Code\Code.exe '
+    file_name   := Trim(file_name)
+    file_ext    := Trim(file_ext) || 'ahk'
+    new_file    := file_name '.' file_ext
+
+    AddProgressBar('Searching...')
+
+    if FileExist(selected_directory '\' new_file) {
+        edit_file()
+    } else {
+        create_file()
+    }
+
+    edit_file() {
+        result := MsgBox('File already exists. Open in VS Code?', 'Error Creating File', 'YesNo Icon! 0x1000')    ; if file already exists...
+        if result = 'Yes' {
+            AddProgressBar('Opening file...', true)
+            Run(editor_path ' ' selected_directory '\' new_file)  ; if file already exists, edit it in VS Code
+        }
+    }
+
+    create_file() {
+        FileAppend(file_ext = 'ahk' ? '#SingleInstance`n`n' : '', selected_directory '\' new_file)
+        Sleep(100)
+        Run(editor_path '"' selected_directory '\' new_file '"')
+    }
+}
+
+runner_shop(secondary_input) {
+    SetTitleMatchMode(2)
+	WinWaitActive('King Soopers')
+    for store in runner_shop.stores {
+        Run('vivaldi.exe https://www.kingsoopers.com/search?query=' StrReplace(secondary_input, ' ', '+') '&searchType=default_search --new-window')
+        Run(store, secondary_input)
+    }
+}
+runner_shop.DefineProp('stores', {Value: [
+    'https://www.safeway.com/shop/search-results.html?q=',
+    'https://www.target.com/s?searchTerm=',
+    'https://www.walmart.com/search?q=',
+    'https://www.samsclub.com/s/',
+]})

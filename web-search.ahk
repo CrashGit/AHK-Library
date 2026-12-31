@@ -2,7 +2,7 @@
 ;   WebSearch.Add(name, url, aliases*)      url has {q}, or is (query) => url
 
 ;   Use
-;   WebSearch.GetMatches('g, y cats')       pass your input to WebSearch.GetMatches() to receive an array of engines that will be used for the search. Useful to create a list to display before confirming the search.
+;   WebSearch.get_matches('g, y cats')      pass your input to WebSearch.get_matches() to receive an array of engines that will be used for the search. Useful to create a list to display before confirming the search.
 ;   WebSearch['y'] or WebSearch['g,y']      engine(s), usable as a callback
 ;   WebSearch.YouTube                       equivalent to WebSearch['YouTube']
 ;   WebSearch('y lofi beats')               alias first, else the default engine
